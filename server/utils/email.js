@@ -11,6 +11,33 @@ const transporter = nodemailer.createTransport({
     }
 });
 
+
+// Render's free plan blocks SMTP, so when BREVO_API_KEY is set we send over HTTPS instead.
+// Without BREVO_API_KEY it falls back to the original Gmail/Nodemailer behaviour.
+const sendMail = async ({ to, subject, html }) => {
+    if (process.env.BREVO_API_KEY) {
+        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+                'api-key': process.env.BREVO_API_KEY,
+                'content-type': 'application/json',
+                accept: 'application/json'
+            },
+            body: JSON.stringify({
+                sender: { email: process.env.EMAIL_USER, name: 'EventHive' },
+                to: [{ email: to }],
+                subject,
+                htmlContent: html
+            })
+        });
+        if (!res.ok) {
+            throw new Error(`Brevo API ${res.status}: ${await res.text()}`);
+        }
+        return;
+    }
+    await transporter.sendMail({ from: process.env.EMAIL_USER, to, subject, html });
+};
+
 const createEmailError = (message, error) => {
     const emailError = new Error(message);
     emailError.code = 'EMAIL_SEND_FAILED';
@@ -21,7 +48,6 @@ const createEmailError = (message, error) => {
 const sendBookingEmail = async (userEmail, userName, eventTitle) => {
     try {
         const mailOptions = {
-            from: process.env.EMAIL_USER,
             to: userEmail,
             subject: `Booking Confirmed: ${eventTitle}`,
             html: `
@@ -30,7 +56,7 @@ const sendBookingEmail = async (userEmail, userName, eventTitle) => {
         <p>Thank you for choosing Eventora.</p>
       `
         };
-        await transporter.sendMail(mailOptions);
+        await sendMail(mailOptions);
         console.log('Email sent successfully to', userEmail);
     } catch (error) {
         console.error('Error sending email:', error);
@@ -45,7 +71,6 @@ const sendOTPEmail = async (userEmail, otp, type) => {
             : 'Please use the following OTP to verify and confirm your event booking.';
 
         const mailOptions = {
-            from: process.env.EMAIL_USER,
             to: userEmail,
             subject: title,
             html: `
@@ -59,7 +84,7 @@ const sendOTPEmail = async (userEmail, otp, type) => {
                 </div>
             `
         };
-        await transporter.sendMail(mailOptions);
+        await sendMail(mailOptions);
         console.log(`OTP sent to ${userEmail} for ${type}`);
     } catch (error) {
         console.error('Error sending OTP email:', {
